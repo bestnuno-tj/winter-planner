@@ -475,7 +475,16 @@ document.addEventListener("click", async (e) => {
   const day = S.days[S.date] || {};
   switch (act) {
     case "login":
-      try { await S.store.signIn(); } catch (err) { if (err.code !== "auth/popup-closed-by-user" && err.code !== "auth/cancelled-popup-request") toast("로그인 실패: " + (err.code || err.message)); }
+      try { await S.store.signIn(); } catch (err) {
+        if (err.code === "auth/popup-closed-by-user" || err.code === "auth/cancelled-popup-request") break;
+        const why = {
+          "auth/unauthorized-domain": `Firebase 승인된 도메인에 ${location.hostname} 을(를) 추가해야 해요.`,
+          "auth/operation-not-allowed": "Firebase에서 Google 로그인이 꺼져 있어요.",
+          "auth/network-request-failed": "인터넷 연결을 확인해 주세요.",
+          "auth/popup-blocked": "팝업이 차단됐어요. 팝업을 허용해 주세요.",
+        }[err.code];
+        alert("로그인하지 못했어요.\n" + (why ? why + "\n" : "") + "(" + (err.code || err.message) + ")");
+      }
       break;
     case "demo-login": S.store.signIn(el.dataset.name); break;
     case "logout": S.error = null; await S.store.signOut(); break;
