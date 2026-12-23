@@ -28,12 +28,17 @@ Firebase 설정은 **한 번만** 하면 됩니다. PC에서 하시는 게 편�
 4. 이 값을 Claude에게 보내 주시거나, `config.js`의 `firebaseConfig`에 직접 붙여 넣기
    (apiKey는 비밀번호가 아니라 공개돼도 되는 값입니다. 보안은 3번의 규칙이 지켜요.)
 
-## 5. 앱 주소 허용하기
-앱을 올릴 주소(예: `아이디.github.io`)가 정해지면:
-1. **Authentication → 설정 → 승인된 도메인** → **도메인 추가**
-2. `아이디.github.io` 입력 → 추가
+## 5. GitHub Pages 켜기 (앱 주소 만들기)
+1. https://github.com/bestnuno-tj/winter-planner/settings/pages 열기
+2. **Build and deployment → Source**: `Deploy from a branch`
+3. **Branch**: `main` / `/ (root)` → **Save**
+4. 1~2분 뒤 앱 주소: **https://bestnuno-tj.github.io/winter-planner/**
 
-## 6. 각 기기에 설치하기 (앱 주소를 연 뒤)
+## 6. 앱 주소를 Firebase에 허용하기
+1. Firebase 콘솔 **Authentication → 설정 → 승인된 도메인** → **도메인 추가**
+2. `bestnuno-tj.github.io` 입력 → 추가
+
+## 7. 각 기기에 설치하기 (앱 주소를 연 뒤)
 | 기기 | 방법 |
 |---|---|
 | 아이폰·아이패드 | **Safari**로 열기 → 공유 버튼 → **홈 화면에 추가** |
