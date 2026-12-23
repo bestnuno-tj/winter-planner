@@ -8,12 +8,12 @@
 // ─────────────────────────────────────────────────────────────
 
 export const firebaseConfig = {
-  apiKey: "",
-  authDomain: "",
-  projectId: "",
-  storageBucket: "",
-  messagingSenderId: "",
-  appId: "",
+  apiKey: "AIzaSyArk0Zcakd9x8zUyDYgdKmFAW7BVIQlqhk",
+  authDomain: "winter-planner-85f54.firebaseapp.com",
+  projectId: "winter-planner-85f54",
+  storageBucket: "winter-planner-85f54.firebasestorage.app",
+  messagingSenderId: "535995625276",
+  appId: "1:535995625276:web:d3eaa179a6556c5ae47839",
 };
 
 export const APP_TITLE = "건우의 겨울방학";
