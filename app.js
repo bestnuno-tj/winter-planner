@@ -28,7 +28,9 @@ const S = {
   me: null,   // { name, role }
   view: "today",
   date: clampDate(todayStr()),
-  days: {}, subjects: {}, routines: {}, weeks: {}, settings: {},
+  days: {}, subjects: {}, routines: {}, weeks: {}, timetables: {}, settings: {},
+  ttWeek: mondayOf(clampDate(todayStr())),
+  ttEdit: null,
   loaded: new Set(),
   unsub: [],
   editSubject: null,
@@ -167,6 +169,8 @@ function viewToday() {
     <div class="bar"><div style="width:${(st.pct || 0) * 100}%"></div></div>
     <div class="muted small">${st.done} / ${st.total} 완료 · 공부 ${fmtMin(st.minutes)}</div>
   </section>
+
+  ${viewTodaySchedule(d)}
 
   ${rs.length ? `
   <section class="card">
@@ -418,10 +422,168 @@ function viewWeeks() {
   }).join("")}`;
 }
 
+// ───────── 화면: 주간 시간표 ─────────
+const TT_DAYS = ["월", "화", "수", "목", "금", "토", "일"]; // 0=월요일
+const TT_H = 46; // 1시간 높이(px)
+const toMin = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+const ttBlocks = (w) => (S.timetables[w] || {}).blocks || [];
+const ttColor = (b) => subj(b.subjectId)?.color || b.color || "#868e96";
+const ttDayIndex = (date) => (parse(date).getDay() + 6) % 7;
+function ttRange(blocks) {
+  let sh = 8, eh = 23;
+  blocks.forEach((b) => { sh = Math.min(sh, Math.floor(toMin(b.start) / 60)); eh = Math.max(eh, Math.ceil(toMin(b.end) / 60)); });
+  return [sh, Math.min(24, eh)];
+}
+// 겹치는 일정은 나란히 배치
+function ttLayout(list) {
+  const sorted = list.slice().sort((a, b) => toMin(a.start) - toMin(b.start) || toMin(b.end) - toMin(a.end));
+  const out = [];
+  let cluster = [], laneEnds = [], clusterEnd = -1;
+  const flush = () => { cluster.forEach((x) => (x.lanes = laneEnds.length)); out.push(...cluster); cluster = []; laneEnds = []; };
+  for (const b of sorted) {
+    const s = toMin(b.start), e = toMin(b.end);
+    if (s >= clusterEnd && cluster.length) flush();
+    let lane = laneEnds.findIndex((end) => end <= s);
+    if (lane < 0) { lane = laneEnds.length; laneEnds.push(e); } else laneEnds[lane] = e;
+    cluster.push({ b, lane });
+    clusterEnd = Math.max(clusterEnd, e);
+  }
+  if (cluster.length) flush();
+  return out;
+}
+
+function viewTimetable() {
+  const w = S.ttWeek;
+  const blocks = ttBlocks(w);
+  const prev = addDays(w, -7);
+  const firstW = mondayOf(PERIOD.start), lastW = mondayOf(PERIOD.end);
+  const weekNo = Math.round((parse(w) - parse(firstW)) / (7 * 864e5)) + 1;
+  const [sh, eh] = ttRange(blocks);
+  const today = todayStr();
+  const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+
+  // 과목별 계획 시간
+  const bySub = {};
+  blocks.forEach((b) => { const k = b.subjectId || ""; bySub[k] = (bySub[k] || 0) + (toMin(b.end) - toMin(b.start)); });
+  const studyTotal = Object.entries(bySub).filter(([k]) => k).reduce((a, [, m]) => a + m, 0);
+
+  const hours = [];
+  for (let h = sh; h < eh; h++) hours.push(h);
+
+  return `
+  <div class="date-nav">
+    <button class="icon-btn" data-act="tt-week" data-n="-7" ${w <= firstW ? "disabled" : ""} aria-label="지난주">‹</button>
+    <div class="date-title">
+      <div class="date-main">${weekNo}주차 시간표</div>
+      <div class="muted small">${fmtDate(w).replace(/ \(.\)/, "")} ~ ${fmtDate(addDays(w, 6)).replace(/ \(.\)/, "")}</div>
+    </div>
+    <button class="icon-btn" data-act="tt-week" data-n="7" ${w >= lastW ? "disabled" : ""} aria-label="다음 주">›</button>
+  </div>
+
+  <div class="row gap tt-actions">
+    <button class="btn primary" data-act="tt-new">＋ 일정 추가</button>
+    ${ttBlocks(prev).length ? `<button class="btn" data-act="tt-copy">지난주 시간표 복사</button>` : ""}
+    ${blocks.length ? `<button class="btn danger" data-act="tt-clear">비우기</button>` : ""}
+  </div>
+  ${blocks.length ? "" : `<p class="muted small pad">빈 칸을 누르면 그 시간에 일정이 추가돼요.</p>`}
+
+  <section class="card tt-card">
+    <div class="tt">
+      <div class="tt-head"></div>
+      ${TT_DAYS.map((d, i) => { const ds = addDays(w, i); return `<div class="tt-head ${ds === today ? "today" : ""} ${i === 6 ? "sun" : i === 5 ? "sat" : ""}">${d}<small>${parse(ds).getDate()}</small></div>`; }).join("")}
+      <div class="tt-times" style="height:${(eh - sh) * TT_H}px">
+        ${hours.map((h) => `<div style="top:${(h - sh) * TT_H}px">${h}</div>`).join("")}
+      </div>
+      ${TT_DAYS.map((_, i) => {
+        const ds = addDays(w, i);
+        const lay = ttLayout(blocks.filter((b) => b.day === i));
+        return `<div class="tt-col ${ds === today ? "today" : ""}" data-act="tt-slot" data-day="${i}" data-sh="${sh}" style="height:${(eh - sh) * TT_H}px;background-size:100% ${TT_H}px">
+          ${lay.map(({ b, lane, lanes }) => {
+            const s = toMin(b.start), e = toMin(b.end);
+            const now = ds === today && nowMin >= s && nowMin < e;
+            return `<button class="tt-block ${now ? "now" : ""}" data-act="tt-edit" data-id="${b.id}"
+              style="top:${((s - sh * 60) / 60) * TT_H}px;height:${Math.max(18, ((e - s) / 60) * TT_H - 2)}px;left:${(lane / lanes) * 100}%;width:${100 / lanes}%;--c:${ttColor(b)}">
+              <b>${esc(b.title)}</b><span>${b.start}</span></button>`;
+          }).join("")}
+          ${ds === today && nowMin >= sh * 60 && nowMin < eh * 60 ? `<div class="tt-now" style="top:${((nowMin - sh * 60) / 60) * TT_H}px"></div>` : ""}
+        </div>`;
+      }).join("")}
+    </div>
+  </section>
+
+  ${blocks.length ? `
+  <section class="card">
+    <h3>⏳ 이번 주 계획한 공부 시간 <span class="muted small">총 ${fmtMin(studyTotal)}</span></h3>
+    <ul class="tt-sum">
+      ${Object.entries(bySub).filter(([k]) => k && subj(k)).sort((a, b) => b[1] - a[1]).map(([k, m]) => `
+        <li><span class="chip" style="--c:${subj(k).color}">${esc(subj(k).name)}</span>
+          <div class="bar"><div style="width:${(m / Math.max(...Object.values(bySub))) * 100}%;background:${subj(k).color}"></div></div>
+          <span class="small">${fmtMin(m)}</span></li>`).join("") || `<li class="empty">과목을 고른 일정이 없어요</li>`}
+    </ul>
+  </section>` : ""}
+
+  ${S.ttEdit ? viewTtSheet() : ""}`;
+}
+
+function viewTtSheet() {
+  const e = S.ttEdit;
+  const b = e.id ? ttBlocks(S.ttWeek).find((x) => x.id === e.id) : null;
+  const v = b || e;
+  const days = b ? [b.day] : e.days || [];
+  return `
+  <div class="sheet-bg" data-act="tt-close"></div>
+  <form class="sheet" data-form="tt" data-id="${b ? b.id : ""}">
+    <h3>${b ? "일정 수정" : "일정 추가"}</h3>
+    <label>무엇을 하나요?<input name="title" value="${esc(v.title || "")}" placeholder="예: 수학 학원, 자습, 점심" autocomplete="off"></label>
+    <label>과목 (공부 일정이면 선택)
+      <select name="subjectId"><option value="">없음 (식사·운동·휴식 등)</option>
+        ${sortedSubjects().map((s) => `<option value="${s.id}" ${v.subjectId === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}
+      </select></label>
+    <div class="row gap">
+      <label>시작<input name="start" type="time" step="600" value="${v.start || "09:00"}" required></label>
+      <label>끝<input name="end" type="time" step="600" value="${v.end || "10:00"}" required></label>
+    </div>
+    <div class="sheet-label">요일 ${b ? "" : "<span class='muted small'>(여러 개 고를 수 있어요)</span>"}</div>
+    <div class="wd-toggle">
+      ${TT_DAYS.map((d, i) => `<label class="wd-check"><input type="checkbox" name="days" value="${i}" ${days.includes(i) ? "checked" : ""}><span>${d}</span></label>`).join("")}
+    </div>
+    <div class="row gap sheet-btns">
+      <button class="btn primary">${b ? "저장" : "추가"}</button>
+      <button type="button" class="btn" data-act="tt-close">취소</button>
+      ${b ? `<button type="button" class="btn danger" data-act="tt-del" data-id="${b.id}">삭제</button>` : ""}
+    </div>
+  </form>`;
+}
+
+function saveTimetable(w, blocks) {
+  saveDoc("timetables", w, { ...(S.timetables[w] || {}), blocks });
+}
+
+// 오늘 화면용: 그날 시간표
+function viewTodaySchedule(date) {
+  const w = mondayOf(date);
+  const list = ttBlocks(w).filter((b) => b.day === ttDayIndex(date)).sort((a, b) => toMin(a.start) - toMin(b.start));
+  if (!list.length) return "";
+  const isToday = date === todayStr();
+  const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+  return `
+  <section class="card">
+    <div class="row between"><h3>⏰ 오늘 시간표</h3><button class="btn link small" data-act="tt-open" data-w="${w}">전체 보기</button></div>
+    <ul class="sched">
+      ${list.map((b) => {
+        const s = toMin(b.start), e = toMin(b.end);
+        const st = isToday ? (nowMin >= e ? "past" : nowMin >= s ? "now" : "") : "";
+        return `<li class="${st}" style="--c:${ttColor(b)}"><span class="t">${b.start}–${b.end}</span><span class="n">${esc(b.title)}</span>${st === "now" ? `<span class="badge">지금</span>` : ""}</li>`;
+      }).join("")}
+    </ul>
+  </section>`;
+}
+
 // ───────── 렌더 ─────────
 const TABS = [
   { id: "today", icon: "📝", label: "오늘" },
   { id: "calendar", icon: "📅", label: "달력" },
+  { id: "timetable", icon: "🕘", label: "시간표" },
   { id: "subjects", icon: "📚", label: "과목" },
   { id: "weeks", icon: "📊", label: "주간" },
 ];
@@ -442,7 +604,7 @@ function render() {
   S.forceRender = false;
   S.dirty = false;
   const y = window.scrollY;
-  const body = { today: viewToday, calendar: viewCalendar, subjects: viewSubjects, weeks: viewWeeks }[S.view]();
+  const body = { today: viewToday, calendar: viewCalendar, timetable: viewTimetable, subjects: viewSubjects, weeks: viewWeeks }[S.view]();
   app.innerHTML = `
     <header class="top">
       <div class="title">❄️ ${esc(APP_TITLE)}</div>
@@ -557,6 +719,31 @@ document.addEventListener("click", async (e) => {
     case "del-routine":
       if (confirm(`'${S.routines[id]?.text}' 반복 할 일을 지울까요?`)) removeDoc("routines", id);
       break;
+    case "tt-week": S.ttWeek = addDays(S.ttWeek, Number(el.dataset.n)); render(); break;
+    case "tt-open": S.ttWeek = el.dataset.w; go("timetable"); break;
+    case "tt-new": S.ttEdit = { days: [ttDayIndex(clampDate(todayStr()))] }; render(); break;
+    case "tt-slot": {
+      if (e.target !== el) break; // 일정 블록 위가 아닌 빈 칸만
+      const h = Number(el.dataset.sh) + Math.floor((e.clientY - el.getBoundingClientRect().top) / TT_H);
+      S.ttEdit = { days: [Number(el.dataset.day)], start: `${pad(h)}:00`, end: `${pad(Math.min(23, h + 1))}:${h + 1 > 23 ? "59" : "00"}` };
+      render();
+      break;
+    }
+    case "tt-edit": S.ttEdit = { id }; render(); break;
+    case "tt-close": S.ttEdit = null; render(); break;
+    case "tt-del":
+      if (confirm("이 일정을 지울까요?")) { S.ttEdit = null; saveTimetable(S.ttWeek, ttBlocks(S.ttWeek).filter((b) => b.id !== id)); }
+      break;
+    case "tt-copy": {
+      const cur = ttBlocks(S.ttWeek);
+      if (cur.length && !confirm("이번 주 시간표를 지난주 시간표로 바꿀까요?")) break;
+      saveTimetable(S.ttWeek, ttBlocks(addDays(S.ttWeek, -7)).map((b) => ({ ...b, id: uid() })));
+      toast("지난주 시간표를 복사했어요");
+      break;
+    }
+    case "tt-clear":
+      if (confirm("이번 주 시간표를 모두 지울까요?")) saveTimetable(S.ttWeek, []);
+      break;
     case "open-week": S.openWeek = S.openWeek === el.dataset.w ? "-" : el.dataset.w; render(); break;
   }
 });
@@ -597,6 +784,22 @@ document.addEventListener("submit", (e) => {
       if (!v.text.trim()) return;
       saveDoc("routines", uid(), { subjectId: v.subjectId || "", text: v.text.trim(), days: [1, 2, 3, 4, 5], from: clampDate(todayStr()), order: Date.now() });
       break;
+    case "tt": {
+      const fd = new FormData(f);
+      const days = fd.getAll("days").map(Number);
+      if (!days.length) { toast("요일을 골라 주세요"); return; }
+      if (v.end <= v.start) { toast("끝나는 시간이 시작보다 늦어야 해요"); return; }
+      const title = v.title.trim() || subj(v.subjectId)?.name || "";
+      if (!title) { toast("무엇을 하는지 적어 주세요"); return; }
+      const base = { title, subjectId: v.subjectId || "", start: v.start, end: v.end };
+      let list = ttBlocks(S.ttWeek);
+      const id = f.dataset.id;
+      if (id) list = list.map((b) => (b.id === id ? { ...b, ...base, day: days[0] } : b));
+      const extra = (id ? days.slice(1) : days).map((day) => ({ id: uid(), ...base, day }));
+      S.ttEdit = null;
+      saveTimetable(S.ttWeek, [...list, ...extra]);
+      break;
+    }
     case "week": {
       const w = f.dataset.w;
       saveDoc("weeks", w, { ...(S.weeks[w] || {}), good: v.good, bad: v.bad, next: v.next });
@@ -610,7 +813,7 @@ document.addEventListener("submit", (e) => {
 function stopWatching() { S.unsub.forEach((u) => u && u()); S.unsub = []; S.loaded.clear(); }
 
 function startWatching() {
-  for (const col of ["settings", "days", "subjects", "routines", "weeks"]) {
+  for (const col of ["settings", "days", "subjects", "routines", "weeks", "timetables"]) {
     S.unsub.push(S.store.watch(col, (m) => {
       S[col] = m;
       S.loaded.add(col);
