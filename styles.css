@@ -179,6 +179,7 @@ textarea { resize: vertical; }
 .tt-times { position: relative; }
 .tt-times div { position: absolute; right: 4px; transform: translateY(-50%); font-size: 11px; color: var(--muted); }
 .tt-times div:first-child { transform: none; }
+.tt-times div:last-child { transform: translateY(-100%); }
 .tt-col {
   position: relative; border-radius: 6px; cursor: pointer;
   background-color: #f8f9fb; background-image: linear-gradient(to bottom, #e9ecf1 1px, transparent 1px);

@@ -425,14 +425,23 @@ function viewWeeks() {
 // ───────── 화면: 주간 시간표 ─────────
 const TT_DAYS = ["월", "화", "수", "목", "금", "토", "일"]; // 0=월요일
 const TT_H = 46; // 1시간 높이(px)
-const toMin = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+// 새벽 5시 전 시각은 전날 밤의 연장으로 봄 (예: 00:30 → 24:30)
+const TT_NIGHT = 5;
+const toMin = (t) => { const [h, m] = t.split(":").map(Number); return (h < TT_NIGHT ? h + 24 : h) * 60 + m; };
+// 지금 시각을 시간표 기준으로: 새벽 1시면 '어제' 날짜의 25:00
+function ttNow() {
+  const d = new Date();
+  let min = d.getHours() * 60 + d.getMinutes();
+  if (d.getHours() < TT_NIGHT) { d.setDate(d.getDate() - 1); min += 1440; }
+  return { date: ymd(d), min };
+}
 const ttBlocks = (w) => (S.timetables[w] || {}).blocks || [];
 const ttColor = (b) => subj(b.subjectId)?.color || b.color || "#868e96";
 const ttDayIndex = (date) => (parse(date).getDay() + 6) % 7;
 function ttRange(blocks) {
-  let sh = 8, eh = 23;
+  let sh = 8, eh = 25; // 오전 8시 ~ 새벽 1시
   blocks.forEach((b) => { sh = Math.min(sh, Math.floor(toMin(b.start) / 60)); eh = Math.max(eh, Math.ceil(toMin(b.end) / 60)); });
-  return [sh, Math.min(24, eh)];
+  return [sh, Math.min(24 + TT_NIGHT, eh)];
 }
 // 겹치는 일정은 나란히 배치
 function ttLayout(list) {
@@ -459,8 +468,7 @@ function viewTimetable() {
   const firstW = mondayOf(PERIOD.start), lastW = mondayOf(PERIOD.end);
   const weekNo = Math.round((parse(w) - parse(firstW)) / (7 * 864e5)) + 1;
   const [sh, eh] = ttRange(blocks);
-  const today = todayStr();
-  const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+  const { date: today, min: nowMin } = ttNow();
 
   // 과목별 계획 시간
   const bySub = {};
@@ -468,7 +476,7 @@ function viewTimetable() {
   const studyTotal = Object.entries(bySub).filter(([k]) => k).reduce((a, [, m]) => a + m, 0);
 
   const hours = [];
-  for (let h = sh; h < eh; h++) hours.push(h);
+  for (let h = sh; h <= eh; h++) hours.push(h);
 
   return `
   <div class="date-nav">
@@ -492,7 +500,7 @@ function viewTimetable() {
       <div class="tt-head"></div>
       ${TT_DAYS.map((d, i) => { const ds = addDays(w, i); return `<div class="tt-head ${ds === today ? "today" : ""} ${i === 6 ? "sun" : i === 5 ? "sat" : ""}">${d}<small>${parse(ds).getDate()}</small></div>`; }).join("")}
       <div class="tt-times" style="height:${(eh - sh) * TT_H}px">
-        ${hours.map((h) => `<div style="top:${(h - sh) * TT_H}px">${h}</div>`).join("")}
+        ${hours.map((h) => `<div style="top:${(h - sh) * TT_H}px">${h > 24 ? h - 24 : h}</div>`).join("")}
       </div>
       ${TT_DAYS.map((_, i) => {
         const ds = addDays(w, i);
@@ -564,8 +572,8 @@ function viewTodaySchedule(date) {
   const w = mondayOf(date);
   const list = ttBlocks(w).filter((b) => b.day === ttDayIndex(date)).sort((a, b) => toMin(a.start) - toMin(b.start));
   if (!list.length) return "";
-  const isToday = date === todayStr();
-  const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+  const { date: nowDate, min: nowMin } = ttNow();
+  const isToday = date === nowDate;
   return `
   <section class="card">
     <div class="row between"><h3>⏰ 오늘 시간표</h3><button class="btn link small" data-act="tt-open" data-w="${w}">전체 보기</button></div>
@@ -725,7 +733,7 @@ document.addEventListener("click", async (e) => {
     case "tt-slot": {
       if (e.target !== el) break; // 일정 블록 위가 아닌 빈 칸만
       const h = Number(el.dataset.sh) + Math.floor((e.clientY - el.getBoundingClientRect().top) / TT_H);
-      S.ttEdit = { days: [Number(el.dataset.day)], start: `${pad(h)}:00`, end: `${pad(Math.min(23, h + 1))}:${h + 1 > 23 ? "59" : "00"}` };
+      S.ttEdit = { days: [Number(el.dataset.day)], start: `${pad(h % 24)}:00`, end: `${pad((h + 1) % 24)}:00` };
       render();
       break;
     }
@@ -788,7 +796,7 @@ document.addEventListener("submit", (e) => {
       const fd = new FormData(f);
       const days = fd.getAll("days").map(Number);
       if (!days.length) { toast("요일을 골라 주세요"); return; }
-      if (v.end <= v.start) { toast("끝나는 시간이 시작보다 늦어야 해요"); return; }
+      if (toMin(v.end) <= toMin(v.start)) { toast("끝나는 시간이 시작보다 늦어야 해요 (새벽 5시 전까지는 밤으로 쳐요)"); return; }
       const title = v.title.trim() || subj(v.subjectId)?.name || "";
       if (!title) { toast("무엇을 하는지 적어 주세요"); return; }
       const base = { title, subjectId: v.subjectId || "", start: v.start, end: v.end };

@@ -1,5 +1,5 @@
 // 앱 화면 파일을 저장해 두어 인터넷이 느려도 빨리 열리게 함 (네트워크 우선)
-const CACHE = "winter-planner-v4";
+const CACHE = "winter-planner-v5";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "store.js", "config.js", "manifest.webmanifest", "icons/icon-192.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => {
